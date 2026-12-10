@@ -1,0 +1,96 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  publish-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 9
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+
+      - name: Extract version from git tag
+        id: meta
+        shell: pwsh
+        run: |
+          $tag = "${env:GITHUB_REF_NAME}"
+          $ver = $tag.TrimStart('v')
+          if ($ver -notmatch '^\d+\.\d+\.\d+') {
+            $ver = "0.1.0"
+          }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "version=$ver" >> $env:GITHUB_OUTPUT
+          Write-Host "Resolved Tag=$tag, Version=$ver"
+
+      - name: Run unit & OCR integration tests
+        run: dotnet test SnapText.sln -c Release --verbosity normal
+
+      - name: Publish single-file self-contained executable
+        run: >-
+          dotnet publish src/SnapText/SnapText.csproj
+          -c Release
+          -r win-x64
+          -p:PublishSingleFile=true
+          -p:SelfContained=true
+          -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:EnableCompressionInSingleFile=true
+          -p:Version=${{ steps.meta.outputs.version }}
+          -o publish_out
+
+      - name: Smoke-test published single-file SnapText.exe
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          $bmp = New-Object System.Drawing.Bitmap(320, 44)
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.Clear([System.Drawing.Color]::White)
+          $f = New-Object System.Drawing.Font('Arial', 18.0, [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Pixel)
+          $g.DrawString('SnapText-v1-OK', $f, [System.Drawing.Brushes]::Black, 12, 10)
+          $f.Dispose()
+          $g.Dispose()
+          $bmp.Save("$PWD\smoke.png", [System.Drawing.Imaging.ImageFormat]::Png)
+          $bmp.Dispose()
+
+          $proc = Start-Process -FilePath "$PWD\publish_out\SnapText.exe" -ArgumentList "--ocr `"$PWD\smoke.png`" --out `"$PWD\smoke.txt`"" -Wait -PassThru
+          if ($proc.ExitCode -ne 0) {
+            throw "Smoke test exited with code $($proc.ExitCode)"
+          }
+          $text = (Get-Content -Raw -Encoding UTF8 "$PWD\smoke.txt").Trim()
+          Write-Host "Smoke OCR result: $text"
+          if ($text -ne 'SnapText-v1-OK') {
+            throw "Unexpected smoke OCR output: '$text'"
+          }
+
+      - name: Package portable ZIP and generate SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $zipName = "SnapText-$tag-win-x64.zip"
+          New-Item -ItemType Directory -Force -Path stage | Out-Null
+          Copy-Item publish_out\SnapText.exe stage\SnapText.exe
+          Copy-Item LICENSE stage\LICENSE.txt
+          Copy-Item THIRD_PARTY_NOTICES.md stage\THIRD_PARTY_NOTICES.md
+
+          Compress-Archive -Path stage\* -DestinationPath $zipName -Force
+          $hash = (Get-FileHash $zipName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $zipName" | Out-File -FilePath SHA256SUMS.txt -Encoding ascii -NoNewline
+          Write-Host "Generated $zipName ($hash)"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            SnapText-${{ steps.meta.outputs.tag }}-win-x64.zip
+            SHA256SUMS.txt
+          generate_release_notes: true
