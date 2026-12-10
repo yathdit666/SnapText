@@ -1,0 +1,41 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
+    <Nullable>enable</Nullable>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <AssemblyName>SnapText</AssemblyName>
+    <RootNamespace>SnapText</RootNamespace>
+    <Version Condition="'$(Version)' == ''">0.1.0</Version>
+    <Product>SnapText</Product>
+    <Company>yathdit</Company>
+    <Copyright>Copyright (c) 2026 yathdit</Copyright>
+    <Description>Lightweight offline screen-snip OCR clipboard tool for Windows powered by RapidOCR (PP-OCRv5).</Description>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(PublishSingleFile)' == 'true'">
+    <SelfContained>true</SelfContained>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <DebugType>embedded</DebugType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="SnapText.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- ExcludeAssets="build" prevents RapidOcrNet from copying its default Latin models/v5 folder into build/publish output -->
+    <PackageReference Include="RapidOcrNet" Version="4.2.0" ExcludeAssets="build" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\models\*.onnx" LogicalName="models/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\..\models\*.txt" LogicalName="models/%(Filename)%(Extension)" />
+  </ItemGroup>
+
+</Project>
