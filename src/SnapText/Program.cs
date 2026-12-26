@@ -1,5 +1,4 @@
 using System.Text;
-using SkiaSharp;
 
 namespace SnapText;
 
@@ -9,7 +8,7 @@ internal static class Program
     private static int Main(string[] args)
     {
         // Headless CLI mode for automated verification & scripting:
-        // SnapText.exe --ocr <imagePath> [--out <outputFile>] [--models <modelDir>]
+        // SnapText.exe --ocr <imagePath> [--out <outputFile>] [--config <configPath>] [--api-key <key>] [--api-base <url>] [--model <model>]
         if (args.Length >= 2 && args[0].Equals("--ocr", StringComparison.OrdinalIgnoreCase))
         {
             return RunHeadlessOcr(args);
@@ -31,7 +30,7 @@ internal static class Program
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
         Application.ThreadException += (_, e) =>
         {
-            ToastForm.ShowToast(Strings.ToastErrorTitle, e.Exception.Message, ToastKind.Error, 3000);
+            ToastForm.ShowToast(Strings.ToastErrorTitle, e.Exception.Message, ToastKind.Error, 3500);
         };
 
         Application.Run(new TrayContext());
@@ -43,17 +42,34 @@ internal static class Program
     {
         var imagePath = args[1];
         string? outPath = null;
-        string? modelDir = null;
+        string? configPath = null;
+        string? apiKeyOverride = null;
+        string? apiBaseOverride = null;
+        string? modelOverride = null;
 
         for (var i = 2; i + 1 < args.Length; i += 2)
         {
-            if (args[i].Equals("--out", StringComparison.OrdinalIgnoreCase))
+            var flag = args[i];
+            var val = args[i + 1];
+            if (flag.Equals("--out", StringComparison.OrdinalIgnoreCase))
             {
-                outPath = args[i + 1];
+                outPath = val;
             }
-            else if (args[i].Equals("--models", StringComparison.OrdinalIgnoreCase))
+            else if (flag.Equals("--config", StringComparison.OrdinalIgnoreCase))
             {
-                modelDir = args[i + 1];
+                configPath = val;
+            }
+            else if (flag.Equals("--api-key", StringComparison.OrdinalIgnoreCase))
+            {
+                apiKeyOverride = val;
+            }
+            else if (flag.Equals("--api-base", StringComparison.OrdinalIgnoreCase))
+            {
+                apiBaseOverride = val;
+            }
+            else if (flag.Equals("--model", StringComparison.OrdinalIgnoreCase))
+            {
+                modelOverride = val;
             }
         }
 
@@ -65,21 +81,42 @@ internal static class Program
                 return 2;
             }
 
-            using var skBitmap = SKBitmap.Decode(imagePath);
-            if (skBitmap is null)
+            Bitmap bitmap;
+            try
             {
-                WriteCliOutput(outPath, $"ERROR: Failed to decode image: {imagePath}");
+                bitmap = new Bitmap(imagePath);
+            }
+            catch (Exception ex)
+            {
+                WriteCliOutput(outPath, $"ERROR: Failed to decode image '{imagePath}': {ex.Message}");
                 return 3;
             }
 
-            using var ocr = new OcrService(modelDir);
-            var text = ocr.RecognizeAsync(skBitmap).GetAwaiter().GetResult();
-            WriteCliOutput(outPath, text);
-            return 0;
+            using (bitmap)
+            {
+                var config = AppConfig.LoadOrCreate(configPath);
+                if (!string.IsNullOrWhiteSpace(apiKeyOverride))
+                {
+                    config.ApiKey = apiKeyOverride;
+                }
+                if (!string.IsNullOrWhiteSpace(apiBaseOverride))
+                {
+                    config.ApiBaseUrl = apiBaseOverride;
+                }
+                if (!string.IsNullOrWhiteSpace(modelOverride))
+                {
+                    config.Model = modelOverride;
+                }
+
+                using var ocr = new OcrService();
+                var text = ocr.RecognizeAsync(bitmap, config).GetAwaiter().GetResult();
+                WriteCliOutput(outPath, text);
+                return 0;
+            }
         }
         catch (Exception ex)
         {
-            WriteCliOutput(outPath, $"ERROR: {ex}");
+            WriteCliOutput(outPath, $"ERROR: {ex.Message}");
             return 1;
         }
     }

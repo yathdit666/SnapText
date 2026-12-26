@@ -56,19 +56,43 @@ jobs:
           $g = [System.Drawing.Graphics]::FromImage($bmp)
           $g.Clear([System.Drawing.Color]::White)
           $f = New-Object System.Drawing.Font('Arial', 18.0, [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Pixel)
-          $g.DrawString('SnapText-v1-OK', $f, [System.Drawing.Brushes]::Black, 12, 10)
+          $g.DrawString('SnapText-v2-OK', $f, [System.Drawing.Brushes]::Black, 12, 10)
           $f.Dispose()
           $g.Dispose()
           $bmp.Save("$PWD\smoke.png", [System.Drawing.Imaging.ImageFormat]::Png)
           $bmp.Dispose()
 
-          $proc = Start-Process -FilePath "$PWD\publish_out\SnapText.exe" -ArgumentList "--ocr `"$PWD\smoke.png`" --out `"$PWD\smoke.txt`"" -Wait -PassThru
+          $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 18923)
+          $listener.Start()
+          try {
+            $serverJob = [System.Threading.Tasks.Task]::Run([Action]{
+              using ($client = $listener.AcceptTcpClient())
+              using ($stream = $client.GetStream()) {
+                $buf = New-Object byte[] 65536
+                $null = $stream.Read($buf, 0, $buf.Length)
+                $body = '{"choices":[{"message":{"content":"SnapText-v2-OK"}}]}'
+                $bodyBytes = [System.Text.Encoding]::UTF8.GetBytes($body)
+                $header = "HTTP/1.1 200 OK`r`nContent-Type: application/json; charset=utf-8`r`nContent-Length: $($bodyBytes.Length)`r`nConnection: close`r`n`r`n"
+                $headerBytes = [System.Text.Encoding]::ASCII.GetBytes($header)
+                $stream.Write($headerBytes, 0, $headerBytes.Length)
+                $stream.Write($bodyBytes, 0, $bodyBytes.Length)
+                $stream.Flush()
+              }
+            })
+
+            $proc = Start-Process -FilePath "$PWD\publish_out\SnapText.exe" -ArgumentList "--ocr `"$PWD\smoke.png`" --out `"$PWD\smoke.txt`" --api-base `"http://127.0.0.1:18923/v1`" --api-key `"smoke-key`"" -Wait -PassThru
+            $serverJob.Wait(5000) | Out-Null
+          }
+          finally {
+            $listener.Stop()
+          }
+
           if ($proc.ExitCode -ne 0) {
             throw "Smoke test exited with code $($proc.ExitCode)"
           }
           $text = (Get-Content -Raw -Encoding UTF8 "$PWD\smoke.txt").Trim()
           Write-Host "Smoke OCR result: $text"
-          if ($text -ne 'SnapText-v1-OK') {
+          if ($text -ne 'SnapText-v2-OK') {
             throw "Unexpected smoke OCR output: '$text'"
           }
 

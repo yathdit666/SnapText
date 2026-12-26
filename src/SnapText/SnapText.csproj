@@ -7,15 +7,14 @@
     <Nullable>enable</Nullable>
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <AssemblyName>SnapText</AssemblyName>
     <RootNamespace>SnapText</RootNamespace>
-    <Version Condition="'$(Version)' == ''">0.1.0</Version>
+    <Version Condition="'$(Version)' == ''">0.2.0</Version>
     <Product>SnapText</Product>
     <Company>yathdit</Company>
     <Copyright>Copyright (c) 2026 yathdit</Copyright>
-    <Description>Lightweight offline screen-snip OCR clipboard tool for Windows powered by RapidOCR (PP-OCRv5).</Description>
+    <Description>Lightweight VLM-powered screen-snip OCR clipboard tool for Windows (DeepSeek Vision &amp; OpenAI-compatible multimodal APIs).</Description>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(PublishSingleFile)' == 'true'">
@@ -28,19 +27,5 @@
   <ItemGroup>
     <InternalsVisibleTo Include="SnapText.Tests" />
   </ItemGroup>
-
-  <ItemGroup>
-    <!-- ExcludeAssets="build" prevents RapidOcrNet from copying its default Latin models/v5 folder into build/publish output -->
-    <PackageReference Include="RapidOcrNet" Version="4.2.0" ExcludeAssets="build" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <EmbeddedResource Include="..\..\models\*.onnx" LogicalName="models/%(Filename)%(Extension)" />
-    <EmbeddedResource Include="..\..\models\*.txt" LogicalName="models/%(Filename)%(Extension)" />
-  </ItemGroup>
-
-  <Target Name="RemoveOnnxImportLibsFromPublish" AfterTargets="Publish">
-    <Delete Files="$(PublishDir)onnxruntime.lib;$(PublishDir)onnxruntime_providers_shared.lib" TreatErrorsAsWarnings="true" />
-  </Target>
 
 </Project>

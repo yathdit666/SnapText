@@ -5,6 +5,7 @@ namespace SnapText;
 
 public enum ToastKind
 {
+    Info,
     Success,
     Warning,
     Error,
@@ -59,7 +60,7 @@ public sealed class ToastForm : Form
         _title = title;
         _preview = FormatPreview(body);
         _kind = kind;
-        _durationMs = Math.Clamp(durationMs, 500, 10_000);
+        _durationMs = Math.Clamp(durationMs, 500, 60_000);
 
         AutoScaleMode = AutoScaleMode.Dpi;
         FormBorderStyle = FormBorderStyle.None;
@@ -77,7 +78,7 @@ public sealed class ToastForm : Form
         _timer.Tick += OnTimerTick;
     }
 
-    public static void ShowToast(string title, string body, ToastKind kind = ToastKind.Success, int durationMs = 1500)
+    public static void DismissActive()
     {
         if (_activeToast is { IsDisposed: false } old)
         {
@@ -92,6 +93,11 @@ public sealed class ToastForm : Form
                 // Ignore disposal race
             }
         }
+    }
+
+    public static void ShowToast(string title, string body, ToastKind kind = ToastKind.Success, int durationMs = 1500)
+    {
+        DismissActive();
 
         var toast = new ToastForm(title, body, kind, durationMs);
         _activeToast = toast;
@@ -116,7 +122,7 @@ public sealed class ToastForm : Form
         var workArea = screen.WorkingArea;
         var scale = DeviceDpi / 96f;
 
-        var maxWidth = (int)Math.Round(340 * scale);
+        var maxWidth = (int)Math.Round(360 * scale);
         var minWidth = (int)Math.Round(220 * scale);
         var padX = (int)Math.Round(16 * scale);
         var padY = (int)Math.Round(12 * scale);
@@ -134,7 +140,7 @@ public sealed class ToastForm : Form
                 g,
                 _preview,
                 bodyFont,
-                new Size(innerMaxWidth, (int)Math.Round(48 * scale)),
+                new Size(innerMaxWidth, (int)Math.Round(56 * scale)),
                 TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
 
         var contentW = Math.Max(titleSize.Width, bodySize.Width);
@@ -185,6 +191,7 @@ public sealed class ToastForm : Form
         var scale = DeviceDpi / 96f;
         var accentColor = _kind switch
         {
+            ToastKind.Info => Color.FromArgb(129, 140, 248),
             ToastKind.Success => Color.FromArgb(56, 189, 248),
             ToastKind.Warning => Color.FromArgb(251, 191, 36),
             _ => Color.FromArgb(248, 113, 113),
@@ -236,7 +243,7 @@ public sealed class ToastForm : Form
             ? string.Join("\n", lines)
             : $"{lines[0]}\n{lines[1]} …";
 
-        return joined.Length > 100 ? string.Concat(joined.AsSpan(0, 99), "…") : joined;
+        return joined.Length > 120 ? string.Concat(joined.AsSpan(0, 119), "…") : joined;
     }
 
     protected override void Dispose(bool disposing)

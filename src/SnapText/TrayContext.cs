@@ -15,6 +15,7 @@ public sealed class TrayContext : ApplicationContext
     private readonly string _configPath;
     private readonly string _version;
     private FileSystemWatcher? _configWatcher;
+    private SettingsForm? _openSettingsForm;
 
     private AppConfig _config;
     private HotkeyBinding _activeBinding;
@@ -24,7 +25,7 @@ public sealed class TrayContext : ApplicationContext
     public TrayContext()
     {
         _uiContext = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
-        _version = ModelStore.GetAppVersionString();
+        _version = AppInfo.GetVersionString();
         _configPath = AppConfig.GetDefaultConfigPath();
         _config = AppConfig.LoadOrCreate(_configPath);
         _activeBinding = _config.GetEffectiveHotkey(out _);
@@ -40,10 +41,12 @@ public sealed class TrayContext : ApplicationContext
         };
         _captureItem.Click += async (_, _) =>
         {
-            // Give the context menu time to close cleanly before capturing screen
             await Task.Delay(150);
             await CaptureAndRecognizeAsync();
         };
+
+        var vlmSettingsItem = new ToolStripMenuItem(Strings.MenuVlmSettings);
+        vlmSettingsItem.Click += (_, _) => ShowSettingsDialog(isFirstRunPrompt: false);
 
         _autoStartItem = new ToolStripMenuItem(Strings.MenuAutoStart)
         {
@@ -63,6 +66,7 @@ public sealed class TrayContext : ApplicationContext
 
         _menu.Items.Add(_captureItem);
         _menu.Items.Add(new ToolStripSeparator());
+        _menu.Items.Add(vlmSettingsItem);
         _menu.Items.Add(_autoStartItem);
         _menu.Items.Add(openConfigItem);
         _menu.Items.Add(new ToolStripSeparator());
@@ -82,20 +86,43 @@ public sealed class TrayContext : ApplicationContext
 
         RegisterCurrentHotkey(showBalloonOnConflict: true);
         SetupConfigWatcher();
-
-        // Warm up RapidOCR / ONNX Runtime asynchronously so first hotkey capture is instant
-        _ = WarmUpSafeAsync();
     }
 
-    private async Task WarmUpSafeAsync()
+    private bool ShowSettingsDialog(bool isFirstRunPrompt)
     {
+        if (_openSettingsForm is { IsDisposed: false } existing)
+        {
+            existing.WindowState = FormWindowState.Normal;
+            existing.Activate();
+            return false;
+        }
+
+        using var dialog = new SettingsForm(_config, _configPath, _ocrService, isFirstRunPrompt);
+        _openSettingsForm = dialog;
         try
         {
-            await _ocrService.WarmUpAsync();
+            if (dialog.ShowDialog() == DialogResult.OK)
+            {
+                ApplyUpdatedConfig(dialog.UpdatedConfig);
+                return true;
+            }
+
+            return false;
         }
-        catch
+        finally
         {
-            // Deferred to actual capture attempt so the user gets visible error feedback if models fail
+            _openSettingsForm = null;
+        }
+    }
+
+    private void ApplyUpdatedConfig(AppConfig updated)
+    {
+        var previousHotkey = _activeBinding;
+        _config = updated;
+        var nextHotkey = _config.GetEffectiveHotkey(out _);
+        if (nextHotkey != previousHotkey || _hotkeyWindow.RegisteredBinding is null)
+        {
+            RegisterCurrentHotkey(showBalloonOnConflict: true);
         }
     }
 
@@ -152,20 +179,13 @@ public sealed class TrayContext : ApplicationContext
                 return;
             }
 
-            // Brief debounce while editor finishes writing file
             await Task.Delay(150);
             if (_disposed)
             {
                 return;
             }
 
-            var previousHotkey = _activeBinding;
-            _config = AppConfig.LoadOrCreate(_configPath);
-            var nextHotkey = _config.GetEffectiveHotkey(out _);
-            if (nextHotkey != previousHotkey || _hotkeyWindow.RegisteredBinding is null)
-            {
-                RegisterCurrentHotkey(showBalloonOnConflict: true);
-            }
+            ApplyUpdatedConfig(AppConfig.LoadOrCreate(_configPath));
         }, null);
     }
 
@@ -202,16 +222,39 @@ public sealed class TrayContext : ApplicationContext
                 return;
             }
 
-            var recognizedText = await _ocrService.RecognizeAsync(crop);
+            if (!_config.HasUsableCredentials())
+            {
+                var configured = ShowSettingsDialog(isFirstRunPrompt: true);
+                if (!configured || !_config.HasUsableCredentials())
+                {
+                    return;
+                }
+            }
+
+            var activeConfig = _config.Clone();
+            if (activeConfig.ShowToast)
+            {
+                ToastForm.ShowToast(
+                    Strings.ToastRecognizingTitle,
+                    Strings.ToastRecognizingBody(activeConfig.GetEffectiveModel()),
+                    ToastKind.Info,
+                    Math.Max(activeConfig.TimeoutSeconds * 1000, 15_000));
+            }
+
+            var recognizedText = await _ocrService.RecognizeAsync(crop, activeConfig);
             if (string.IsNullOrWhiteSpace(recognizedText))
             {
-                if (_config.ShowToast)
+                if (activeConfig.ShowToast)
                 {
                     ToastForm.ShowToast(
                         Strings.ToastNoTextTitle,
                         Strings.ToastNoTextBody,
                         ToastKind.Warning,
-                        _config.ToastDurationMs);
+                        activeConfig.ToastDurationMs);
+                }
+                else
+                {
+                    ToastForm.DismissActive();
                 }
 
                 return;
@@ -224,17 +267,21 @@ public sealed class TrayContext : ApplicationContext
                     Strings.ToastErrorTitle,
                     Strings.ToastClipboardError,
                     ToastKind.Error,
-                    Math.Max(2500, _config.ToastDurationMs));
+                    Math.Max(2500, activeConfig.ToastDurationMs));
                 return;
             }
 
-            if (_config.ShowToast)
+            if (activeConfig.ShowToast)
             {
                 ToastForm.ShowToast(
                     Strings.ToastCopiedTitle,
                     recognizedText,
                     ToastKind.Success,
-                    _config.ToastDurationMs);
+                    activeConfig.ToastDurationMs);
+            }
+            else
+            {
+                ToastForm.DismissActive();
             }
         }
         catch (Exception ex)
@@ -243,7 +290,7 @@ public sealed class TrayContext : ApplicationContext
                 Strings.ToastErrorTitle,
                 ex.Message,
                 ToastKind.Error,
-                3000);
+                4000);
         }
         finally
         {
@@ -283,7 +330,7 @@ public sealed class TrayContext : ApplicationContext
     private void OnShowAbout(object? sender, EventArgs e)
     {
         MessageBox.Show(
-            Strings.AboutMessage(_version, _activeBinding.ToString(), _configPath),
+            Strings.AboutMessage(_version, _activeBinding.ToString(), _config.GetEffectiveModel(), _configPath),
             Strings.AppTitle,
             MessageBoxButtons.OK,
             MessageBoxIcon.Information);
@@ -324,6 +371,7 @@ public sealed class TrayContext : ApplicationContext
             _configWatcher = null;
         }
 
+        ToastForm.DismissActive();
         _hotkeyWindow.Dispose();
         _notifyIcon.Visible = false;
         _notifyIcon.Dispose();

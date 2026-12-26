@@ -25,7 +25,7 @@ public sealed class AppConfigAndHotkeyTests
     [Theory]
     [InlineData("")]
     [InlineData("   ")]
-    [InlineData("Q")] // bare letter without modifier is rejected
+    [InlineData("Q")]
     [InlineData("Ctrl+Alt")]
     [InlineData("Ctrl+Q+W")]
     [InlineData("Ctrl+NotARealKeyName")]
@@ -35,17 +35,45 @@ public sealed class AppConfigAndHotkeyTests
     }
 
     [Fact]
-    public void AppConfig_SaveAndLoad_RoundTripsAndClampsDuration()
+    public void AppConfig_DefaultsToDeepSeekVisionFlash()
+    {
+        var cfg = new AppConfig();
+        Assert.Equal("https://api.deepseek.com", cfg.GetEffectiveApiBaseUrl());
+        Assert.Equal("deepseek-flash", cfg.GetEffectiveModel());
+        Assert.False(cfg.EnableThinking);
+        Assert.True(cfg.RequiresApiKey());
+    }
+
+    [Fact]
+    public void AppConfig_RequiresApiKey_FalseForLocalhostOllama()
+    {
+        var cfg = new AppConfig
+        {
+            ApiBaseUrl = "http://localhost:11434/v1",
+            Model = "qwen2.5vl",
+        };
+        Assert.False(cfg.RequiresApiKey());
+        Assert.True(cfg.HasUsableCredentials());
+    }
+
+    [Fact]
+    public void AppConfig_SaveAndLoad_RoundTripsVlmSettingsAndUpgradesLegacyConfig()
     {
         var tempDir = Path.Combine(AppContext.BaseDirectory, "test-config-" + Guid.NewGuid().ToString("N"));
         var configPath = Path.Combine(tempDir, "config.json");
+        var legacyPath = Path.Combine(tempDir, "legacy.json");
         try
         {
             var cfg = new AppConfig
             {
                 Hotkey = "Ctrl+Shift+X",
                 ShowToast = false,
-                ToastDurationMs = 50, // below 500 minimum -> should clamp to 500 on load
+                ToastDurationMs = 50,
+                ApiBaseUrl = "https://api.deepseek.com",
+                ApiKey = "sk-test-123",
+                Model = "deepseek-flash",
+                EnableThinking = true,
+                TimeoutSeconds = 2,
             };
             Assert.True(cfg.TrySave(configPath));
 
@@ -53,6 +81,17 @@ public sealed class AppConfigAndHotkeyTests
             Assert.Equal("Ctrl+Shift+X", loaded.Hotkey);
             Assert.False(loaded.ShowToast);
             Assert.Equal(500, loaded.ToastDurationMs);
+            Assert.Equal("sk-test-123", loaded.ApiKey);
+            Assert.Equal("deepseek-flash", loaded.Model);
+            Assert.True(loaded.EnableThinking);
+            Assert.Equal(5, loaded.TimeoutSeconds);
+
+            // Legacy v0.1.0 config without VLM fields should seamlessly populate DeepSeek defaults
+            File.WriteAllText(legacyPath, """{"Hotkey":"Alt+Q","ShowToast":true,"ToastDurationMs":1500}""");
+            var upgraded = AppConfig.LoadOrCreate(legacyPath);
+            Assert.Equal("Alt+Q", upgraded.Hotkey);
+            Assert.Equal("https://api.deepseek.com", upgraded.GetEffectiveApiBaseUrl());
+            Assert.Equal("deepseek-flash", upgraded.GetEffectiveModel());
         }
         finally
         {

@@ -7,8 +7,12 @@
 [Ll]ogs/
 [Tt]est[Rr]esults/
 
-# Local private test assets (never commit real screenshots)
+# Local private test assets & user config (never commit real screenshots or API keys)
 local-assets/
+config.json
+*.apikey
+.env
+.env.*
 
 # Visual Studio / Rider / VS Code
 .vs/

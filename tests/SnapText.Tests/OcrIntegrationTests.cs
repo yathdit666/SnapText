@@ -1,151 +1,228 @@
-using SkiaSharp;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Net;
+using System.Text;
+using System.Text.Json;
 
 namespace SnapText.Tests;
 
-public sealed class OcrEngineFixture : IDisposable
+public sealed class OcrIntegrationTests
 {
-    public string CacheDirectory { get; }
-    public OcrService Service { get; }
-
-    public OcrEngineFixture()
+    [Theory]
+    [InlineData("https://api.deepseek.com", "https://api.deepseek.com/chat/completions")]
+    [InlineData("https://api.deepseek.com/", "https://api.deepseek.com/chat/completions")]
+    [InlineData("https://api.deepseek.com/v1", "https://api.deepseek.com/v1/chat/completions")]
+    [InlineData("https://dashscope.aliyuncs.com/compatible-mode/v1", "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions")]
+    [InlineData("https://api.openai.com", "https://api.openai.com/v1/chat/completions")]
+    [InlineData("https://api.openai.com/v1", "https://api.openai.com/v1/chat/completions")]
+    [InlineData("http://localhost:11434/v1", "http://localhost:11434/v1/chat/completions")]
+    [InlineData("https://example.com/custom/chat/completions", "https://example.com/custom/chat/completions")]
+    public void BuildChatCompletionsUri_ResolvesProviderEndpointsCorrectly(string input, string expected)
     {
-        CacheDirectory = Path.Combine(AppContext.BaseDirectory, "test-models-cache");
-        Service = new OcrService(CacheDirectory);
-    }
-
-    public void Dispose()
-    {
-        Service.Dispose();
-    }
-}
-
-public sealed class OcrIntegrationTests : IClassFixture<OcrEngineFixture>
-{
-    private readonly OcrService _ocr;
-
-    public OcrIntegrationTests(OcrEngineFixture fixture)
-    {
-        _ocr = fixture.Service;
+        var actual = OcrService.BuildChatCompletionsUri(input);
+        Assert.Equal(expected, actual.ToString());
     }
 
     [Fact]
-    public async Task RecognizeAsync_SmallTightCropAlphanumericCodeWithConfusableGlyphs_ExactMatch()
+    public void PrepareBitmapForVlm_UpscalesSmallCropAndDownscalesOversizedPhoto()
     {
-        // Specifically exercises 1 / I and 0 / O in a small 16px single-line UI crop (triggers automatic upscaling)
-        const string expectedCode = "xK71I0Oq";
-        using var bmp = SyntheticImage.RenderSingleLine(
-            expectedCode,
-            fontSize: 16f,
-            preferredFontFamily: "Microsoft YaHei",
-            padX: 6,
-            padY: 4);
-
-        Assert.True(bmp.Height < 64, "Test crop should be < 64px tall to exercise automatic upscaling.");
-        var actual = await _ocr.RecognizeAsync(bmp);
-        Assert.Equal(expectedCode, actual);
-    }
-
-    [Fact]
-    public async Task RecognizeAsync_DarkModeUrlSnippet_ExactMatch()
-    {
-        const string expectedUrl = "https://github.com/yathdit/SnapText";
-        using var bmp = SyntheticImage.RenderSingleLine(
-            expectedUrl,
-            fontSize: 17f,
-            preferredFontFamily: "Consolas",
-            background: new SKColor(15, 23, 42),
-            foreground: new SKColor(241, 245, 249),
-            padX: 10,
-            padY: 6);
-
-        var actual = await _ocr.RecognizeAsync(bmp);
-        Assert.Equal(expectedUrl, actual);
-    }
-
-    [Fact]
-    public async Task RecognizeAsync_SyntheticDialog_SubRegionsAndFullBodyMatchExactly()
-    {
-        const string expectedCode = "mR8pQ4vZn";
-        const string expectedDateLine = "有效期：2026年11月16日-2026年12月13日";
-        const string expectedUrl = "https://portal.example.edu.cn/redeem";
-
-        var layout = SyntheticImage.RenderRedemptionDialog(expectedCode, expectedDateLine, expectedUrl);
-        using var full = layout.FullImage;
-
-        // 1. User snips ONLY the redemption code value
-        using (var codeCrop = SyntheticImage.Crop(full, layout.CodeValueRegion))
+        // 1. Small 22px tall UI crop -> upscaled 3x + 24px padding
+        using (var tiny = SyntheticImage.RenderSingleLine(
+            "xK71I0Oq",
+            fontSize: 13f,
+            background: Color.FromArgb(15, 23, 42),
+            foreground: Color.FromArgb(241, 245, 249),
+            padX: 4,
+            padY: 3))
         {
-            var codeResult = await _ocr.RecognizeAsync(codeCrop);
-            Assert.Equal(expectedCode, codeResult);
+            Assert.True(tiny.Height < 28);
+            using var preparedTiny = OcrService.PrepareBitmapForVlm(tiny);
+            Assert.True(preparedTiny.Height > tiny.Height * 2);
+
+            // Corner padding should match the dark background color
+            var corner = preparedTiny.GetPixel(2, 2);
+            Assert.InRange(corner.R, 10, 25);
+            Assert.InRange(corner.G, 18, 30);
+
+            var dataUrl = OcrService.EncodeAsDataUrl(preparedTiny);
+            Assert.StartsWith("data:image/png;base64,", dataUrl, StringComparison.Ordinal);
         }
 
-        // 2. User snips ONLY the URL
-        using (var urlCrop = SyntheticImage.Crop(full, layout.UrlValueRegion))
+        // 2. Oversized 3000x2000 photo -> max side clamped to 2048px and encoded as JPEG
+        using (var huge = new Bitmap(3000, 2000, PixelFormat.Format24bppRgb))
         {
-            var urlResult = await _ocr.RecognizeAsync(urlCrop);
-            Assert.Equal(expectedUrl, urlResult);
-        }
+            using var preparedHuge = OcrService.PrepareBitmapForVlm(huge);
+            Assert.Equal(2048, preparedHuge.Width);
+            Assert.Equal(1365, preparedHuge.Height);
 
-        // 3. User snips the entire 3-line dialog body
-        using (var bodyCrop = SyntheticImage.Crop(full, layout.BodyRegion))
-        {
-            var bodyResult = await _ocr.RecognizeAsync(bodyCrop);
-            var expectedBody =
-                $"兑换码：{expectedCode}\n" +
-                $"{expectedDateLine}\n" +
-                $"访问网址：{expectedUrl}";
-            Assert.Equal(expectedBody, bodyResult);
+            var dataUrl = OcrService.EncodeAsDataUrl(preparedHuge);
+            Assert.StartsWith("data:image/jpeg;base64,", dataUrl, StringComparison.Ordinal);
         }
     }
 
     [Fact]
-    public async Task RecognizeAsync_BlankImage_ReturnsEmptyString()
+    public async Task RecognizeAsync_DeepSeekFlash_SendsExpectedMultimodalPayloadAndCleansResponse()
     {
-        using var blank = new SKBitmap(180, 60, SKColorType.Bgra8888, SKAlphaType.Opaque);
-        blank.Erase(SKColors.White);
+        HttpRequestMessage? capturedReq = null;
+        string? capturedBody = null;
 
-        var actual = await _ocr.RecognizeAsync(blank);
+        const string expectedCommands =
+            "1. chmod -u +x run.sh ; ln -s data.txt data-link.txt\n" +
+            "2. find /var/log -type f -name \"*.log\" -size -7\n" +
+            "3. cut -d ':' -f 7 /etc/passwd | wc -l | sort -n\n" +
+            "4. grep -En \"WARN*|      \" server.log\n" +
+            "5. sudo usermod -aG dev tom | tar -czvf tom-backup.tar.gz /home/tom";
+
+        var handler = new StubHttpMessageHandler(async (req, ct) =>
+        {
+            capturedReq = req;
+            capturedBody = await req.Content!.ReadAsStringAsync(ct);
+
+            var jsonResp = JsonSerializer.Serialize(new
+            {
+                choices = new[]
+                {
+                    new
+                    {
+                        message = new
+                        {
+                            role = "assistant",
+                            content = $"```bash\n{expectedCommands}\n```",
+                        },
+                    },
+                },
+            });
+
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(jsonResp, Encoding.UTF8, "application/json"),
+            };
+        });
+
+        using var httpClient = new HttpClient(handler);
+        using var service = new OcrService(httpClient);
+        using var bmp = SyntheticImage.RenderSingleLine("chmod -u +x run.sh");
+
+        var config = new AppConfig
+        {
+            ApiBaseUrl = "https://api.deepseek.com",
+            ApiKey = "sk-deepseek-unit-test",
+            Model = "deepseek-flash",
+            EnableThinking = false,
+        };
+
+        var result = await service.RecognizeAsync(bmp, config);
+
+        Assert.Equal(expectedCommands, result);
+        Assert.NotNull(capturedReq);
+        Assert.Equal("https://api.deepseek.com/chat/completions", capturedReq!.RequestUri!.ToString());
+        Assert.Equal("Bearer", capturedReq.Headers.Authorization?.Scheme);
+        Assert.Equal("sk-deepseek-unit-test", capturedReq.Headers.Authorization?.Parameter);
+
+        Assert.NotNull(capturedBody);
+        using var reqDoc = JsonDocument.Parse(capturedBody!);
+        var root = reqDoc.RootElement;
+        Assert.Equal("deepseek-flash", root.GetProperty("model").GetString());
+        Assert.Equal("disabled", root.GetProperty("thinking").GetProperty("type").GetString());
+
+        var userContent = root.GetProperty("messages")[1].GetProperty("content");
+        var imgUrl = userContent[0].GetProperty("image_url").GetProperty("url").GetString();
+        Assert.StartsWith("data:image/png;base64,", imgUrl, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task RecognizeAsync_BlankSentinelResponse_ReturnsEmptyString()
+    {
+        var handler = new StubHttpMessageHandler((_, _) =>
+        {
+            const string jsonResp = """{"choices":[{"message":{"content":"[EMPTY]"}}]}""";
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(jsonResp, Encoding.UTF8, "application/json"),
+            });
+        });
+
+        using var httpClient = new HttpClient(handler);
+        using var service = new OcrService(httpClient);
+        using var blank = new Bitmap(120, 50, PixelFormat.Format24bppRgb);
+
+        var config = new AppConfig
+        {
+            ApiBaseUrl = "http://localhost:11434/v1",
+            Model = "qwen2.5vl",
+        };
+
+        var actual = await service.RecognizeAsync(blank, config);
         Assert.Equal(string.Empty, actual);
     }
 
     [Fact]
-    public async Task RecognizeAsync_OptionalLocalRealScreenshot_IfPresent_RecognizesExpectedContent()
+    public async Task RecognizeAsync_StrictProxyRejectsOptionalFields_AutomaticallyRetriesMinimalPayload()
     {
-        // local-assets/ is gitignored; this runs automatically when a local test screenshot is placed there
-        var repoRoot = FindRepoRoot();
-        if (repoRoot is null)
+        var callCount = 0;
+        var handler = new StubHttpMessageHandler(async (req, ct) =>
         {
-            return;
-        }
-
-        var localAsset = Path.Combine(repoRoot, "local-assets", "csp_code.png");
-        if (!File.Exists(localAsset))
-        {
-            return;
-        }
-
-        using var bmp = SKBitmap.Decode(localAsset);
-        Assert.NotNull(bmp);
-
-        var text = await _ocr.RecognizeAsync(bmp!);
-        Assert.Contains("eWAq8tGm", text);
-        Assert.Contains("有效期：2026年11月16日-2026年12月13日", text);
-        Assert.Contains("https://sim.csp.thusaac.com", text);
-    }
-
-    private static string? FindRepoRoot()
-    {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null)
-        {
-            if (File.Exists(Path.Combine(dir.FullName, "SnapText.sln")))
+            callCount++;
+            var body = await req.Content!.ReadAsStringAsync(ct);
+            if (callCount == 1 && body.Contains("\"detail\"", StringComparison.Ordinal))
             {
-                return dir.FullName;
+                return new HttpResponseMessage(HttpStatusCode.BadRequest)
+                {
+                    Content = new StringContent("""{"error":{"message":"Extra inputs are not permitted: detail"}}""", Encoding.UTF8, "application/json"),
+                };
             }
 
-            dir = dir.Parent;
-        }
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"choices":[{"message":{"content":"Fallback-OK"}}]}""", Encoding.UTF8, "application/json"),
+            };
+        });
 
-        return null;
+        using var httpClient = new HttpClient(handler);
+        using var service = new OcrService(httpClient);
+        using var bmp = SyntheticImage.RenderSingleLine("Fallback-OK");
+
+        var config = new AppConfig
+        {
+            ApiBaseUrl = "https://custom-vlm.example.com/v1",
+            ApiKey = "sk-custom",
+            Model = "custom-vl",
+            ImageDetail = "high",
+        };
+
+        var text = await service.RecognizeAsync(bmp, config);
+        Assert.Equal("Fallback-OK", text);
+        Assert.Equal(2, callCount);
+    }
+
+    [Fact]
+    public async Task RecognizeAsync_WrongDeepSeekTextModel_ThrowsHelpfulFlashHint()
+    {
+        var handler = new StubHttpMessageHandler((_, _) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadRequest)
+            {
+                Content = new StringContent("""{"error":{"message":"This model does not support image input"}}""", Encoding.UTF8, "application/json"),
+            }));
+
+        using var httpClient = new HttpClient(handler);
+        using var service = new OcrService(httpClient);
+        using var bmp = SyntheticImage.RenderSingleLine("test");
+
+        var config = new AppConfig
+        {
+            ApiBaseUrl = "https://api.deepseek.com",
+            ApiKey = "sk-test",
+            Model = "deepseek-v4-pro",
+        };
+
+        var ex = await Assert.ThrowsAsync<OcrException>(() => service.RecognizeAsync(bmp, config));
+        Assert.Contains("deepseek-flash", ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private sealed class StubHttpMessageHandler(
+        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> responder) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            responder(request, cancellationToken);
     }
 }
