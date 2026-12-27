@@ -37,7 +37,8 @@ Unlike tiny traditional OCR models that struggle with handwriting or ruled paper
 | **`Ctrl+Alt+Q`** (or double-click tray icon) | Freeze the screen and enter selection mode |
 | **Left-click drag & release** | Recognize text via VLM and copy to clipboard (selections `< 4×4` px cancel automatically) |
 | **`Esc` or Right-click** | Cancel selection |
-| **Right-click tray icon** | Capture text, open **VLM Settings**, toggle **Launch at Startup**, **Open Config File**, view version info, or exit |
+| **Right-click tray → Change Hotkey** | Press any new key combination directly on the keyboard + `Enter` to save |
+| **Right-click tray icon** | Capture text, **Change Hotkey**, open **VLM Settings**, toggle **Launch at Startup**, or exit |
 
 ### Headless CLI Mode (Optional)
 

@@ -32,14 +32,15 @@ public sealed class OcrService : IDisposable
 
     public const string DefaultSystemPrompt =
         """
-        You are a high-precision OCR transcription engine. Extract all recognizable text from the provided image accurately.
+        You are a high-precision verbatim OCR transcription engine. Extract all recognizable text from the provided image accurately.
 
         Strict rules:
         1. Output ONLY the recognized raw text. Do NOT add explanations, greetings, translations, outer quotes, or Markdown code fences (no ```).
-        2. If the image is rotated (90°, 180°, or 270°), read it in its upright orientation from top to bottom, left to right.
-        3. Preserve original line breaks, letter case, punctuation, code/CLI symbols (such as | : ; ' " * / \ - _ + =), and exact spacing in commands, code, paths, or URLs.
-        4. For handwritten notes: ignore crossed-out or scribbled-over mistakes, integrate interlinear corrections written above or beside a line into their intended position, and disambiguate visually similar handwritten glyphs using lexical and technical context (such as valid words, file paths, or shell syntax) without inventing text that is not present.
-        5. If there is genuinely no recognizable text in the image, output exact token: [EMPTY]
+        2. If the image is rotated (90°, 180°, or 270°), mentally orient it upright first and inspect every character and symbol carefully in upright top-to-bottom, left-to-right order.
+        3. Preserve original line breaks, letter case, punctuation, operators, and exact spacing in commands, code, paths, or URLs.
+        4. STRICT SYMBOL & REGEX FIDELITY (CRITICAL): Inside regular expressions, brackets, quotes, formulas, or symbol sequences (such as [ ] ( ) { } ^ $ + * ? . / \ | # ; : ' " - _ =), transcribe EVERY individual symbol, delimiter, space inside brackets (e.g., [ ]), and command separator (e.g., ;) 100% literally stroke-by-stroke as written. NEVER rewrite, merge, simplify, or "fix" regular expressions or code syntax based on common programming conventions, even if the handwritten expression looks unusual or syntactically imperfect.
+        5. For handwritten notes: ignore heavily crossed-out or scribbled-over mistakes, and insert interlinear corrections written above or beside a line into their intended position. Use lexical context ONLY to disambiguate similar-looking letters inside ordinary words or standard filenames/paths (e.g., 'a' vs 'o' in data.txt, 'w' vs 'u' in passwd)—NEVER to alter symbols, operators, flags, or regex patterns.
+        6. If there is genuinely no recognizable text in the image, output exact token: [EMPTY]
         """;
 
     private const string DefaultUserPrompt =

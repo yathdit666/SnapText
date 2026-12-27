@@ -11,11 +11,12 @@ public sealed class TrayContext : ApplicationContext
     private readonly NotifyIcon _notifyIcon;
     private readonly ContextMenuStrip _menu;
     private readonly ToolStripMenuItem _captureItem;
+    private readonly ToolStripMenuItem _changeHotkeyItem;
     private readonly ToolStripMenuItem _autoStartItem;
     private readonly string _configPath;
     private readonly string _version;
     private FileSystemWatcher? _configWatcher;
-    private SettingsForm? _openSettingsForm;
+    private Form? _openDialog;
 
     private AppConfig _config;
     private HotkeyBinding _activeBinding;
@@ -45,6 +46,9 @@ public sealed class TrayContext : ApplicationContext
             await CaptureAndRecognizeAsync();
         };
 
+        _changeHotkeyItem = new ToolStripMenuItem(Strings.MenuChangeHotkey(_activeBinding.ToString()));
+        _changeHotkeyItem.Click += (_, _) => ShowQuickHotkeyDialog();
+
         var vlmSettingsItem = new ToolStripMenuItem(Strings.MenuVlmSettings);
         vlmSettingsItem.Click += (_, _) => ShowSettingsDialog(isFirstRunPrompt: false);
 
@@ -66,6 +70,7 @@ public sealed class TrayContext : ApplicationContext
 
         _menu.Items.Add(_captureItem);
         _menu.Items.Add(new ToolStripSeparator());
+        _menu.Items.Add(_changeHotkeyItem);
         _menu.Items.Add(vlmSettingsItem);
         _menu.Items.Add(_autoStartItem);
         _menu.Items.Add(openConfigItem);
@@ -88,30 +93,78 @@ public sealed class TrayContext : ApplicationContext
         SetupConfigWatcher();
     }
 
+    private void ShowQuickHotkeyDialog()
+    {
+        if (_openDialog is { IsDisposed: false } existing)
+        {
+            existing.WindowState = FormWindowState.Normal;
+            existing.Activate();
+            return;
+        }
+
+        // Temporarily release global hotkey so pressing the current shortcut records it instead of triggering a capture
+        _hotkeyWindow.Unregister();
+        using var dialog = new HotkeyQuickDialog(_activeBinding);
+        _openDialog = dialog;
+        try
+        {
+            if (dialog.ShowDialog() == DialogResult.OK)
+            {
+                var updated = _config.Clone();
+                updated.Hotkey = dialog.SelectedBinding.ToString();
+                updated.Normalize();
+                updated.TrySave(_configPath);
+
+                _config = updated;
+                RegisterCurrentHotkey(showBalloonOnConflict: true);
+
+                if (_config.ShowToast && _hotkeyWindow.RegisteredBinding is not null)
+                {
+                    ToastForm.ShowToast(
+                        Strings.ToastHotkeyUpdatedTitle,
+                        Strings.ToastHotkeyUpdatedBody(_activeBinding.ToString()),
+                        ToastKind.Success,
+                        _config.ToastDurationMs);
+                }
+            }
+            else
+            {
+                RegisterCurrentHotkey(showBalloonOnConflict: false);
+            }
+        }
+        finally
+        {
+            _openDialog = null;
+        }
+    }
+
     private bool ShowSettingsDialog(bool isFirstRunPrompt)
     {
-        if (_openSettingsForm is { IsDisposed: false } existing)
+        if (_openDialog is { IsDisposed: false } existing)
         {
             existing.WindowState = FormWindowState.Normal;
             existing.Activate();
             return false;
         }
 
+        _hotkeyWindow.Unregister();
         using var dialog = new SettingsForm(_config, _configPath, _ocrService, isFirstRunPrompt);
-        _openSettingsForm = dialog;
+        _openDialog = dialog;
         try
         {
             if (dialog.ShowDialog() == DialogResult.OK)
             {
-                ApplyUpdatedConfig(dialog.UpdatedConfig);
+                _config = dialog.UpdatedConfig;
+                RegisterCurrentHotkey(showBalloonOnConflict: true);
                 return true;
             }
 
+            RegisterCurrentHotkey(showBalloonOnConflict: false);
             return false;
         }
         finally
         {
-            _openSettingsForm = null;
+            _openDialog = null;
         }
     }
 
@@ -120,7 +173,7 @@ public sealed class TrayContext : ApplicationContext
         var previousHotkey = _activeBinding;
         _config = updated;
         var nextHotkey = _config.GetEffectiveHotkey(out _);
-        if (nextHotkey != previousHotkey || _hotkeyWindow.RegisteredBinding is null)
+        if (_openDialog is null && (nextHotkey != previousHotkey || _hotkeyWindow.RegisteredBinding is null))
         {
             RegisterCurrentHotkey(showBalloonOnConflict: true);
         }
@@ -131,6 +184,7 @@ public sealed class TrayContext : ApplicationContext
         _activeBinding = _config.GetEffectiveHotkey(out _);
         var display = _activeBinding.ToString();
         _captureItem.Text = Strings.MenuCapture(display);
+        _changeHotkeyItem.Text = Strings.MenuChangeHotkey(display);
         _notifyIcon.Text = TruncateNotifyText(Strings.TrayTooltip(display));
 
         if (!_hotkeyWindow.Register(_activeBinding) && showBalloonOnConflict)

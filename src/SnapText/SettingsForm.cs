@@ -13,8 +13,9 @@ public sealed class SettingsForm : Form
     private readonly CheckBox _showKeyCheck;
     private readonly TextBox _modelBox;
     private readonly Label _hintLabel;
+    private readonly HotkeyRecorderBox _hotkeyRecorder;
+    private readonly Label _hotkeyHintLabel;
     private readonly CheckBox _thinkingCheck;
-    private readonly TextBox _hotkeyBox;
     private readonly CheckBox _showToastCheck;
     private readonly Label _statusLabel;
     private readonly Button _testButton;
@@ -159,15 +160,65 @@ public sealed class SettingsForm : Form
         root.Controls.Add(new Label { AutoSize = true, Width = 0, Height = 0 }, 0, row);
         root.Controls.Add(_hintLabel, 1, row++);
 
-        // 6. Hotkey
+        // 6. Interactive Hotkey Recorder + Reset Default button
         root.Controls.Add(CreateRowLabel(Strings.LabelHotkey, S), 0, row);
-        _hotkeyBox = new TextBox
+        var hotkeyPanel = new FlowLayoutPanel
         {
-            Width = inputWidth,
-            Margin = new Padding(0, S(3), 0, S(8)),
-            Text = UpdatedConfig.Hotkey,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Margin = new Padding(0, 0, 0, S(2)),
         };
-        root.Controls.Add(_hotkeyBox, 1, row++);
+
+        var resetHotkeyBtn = new Button
+        {
+            Text = Strings.BtnResetDefaultHotkey,
+            AutoSize = true,
+            MinimumSize = new Size(S(80), S(28)),
+            Margin = new Padding(S(8), S(2), 0, S(2)),
+        };
+
+        _hotkeyRecorder = new HotkeyRecorderBox
+        {
+            Width = Math.Max(S(210), inputWidth - resetHotkeyBtn.PreferredSize.Width - S(10)),
+            Binding = UpdatedConfig.GetEffectiveHotkey(out _),
+            Margin = new Padding(0, S(3), 0, S(2)),
+        };
+
+        _hotkeyHintLabel = new Label
+        {
+            Text = Strings.HotkeyRecorderInlineHint,
+            AutoSize = true,
+            MaximumSize = new Size(inputWidth, 0),
+            ForeColor = Color.FromArgb(100, 116, 139),
+            Font = new Font(Font.FontFamily, 8.25f, FontStyle.Regular, GraphicsUnit.Point),
+            Margin = new Padding(0, 0, 0, S(8)),
+        };
+
+        _hotkeyRecorder.BindingChanged += (_, binding) =>
+        {
+            _hotkeyHintLabel.ForeColor = Color.FromArgb(21, 128, 61);
+            _hotkeyHintLabel.Text = Strings.HotkeyRecordedReady(binding.ToString());
+        };
+        _hotkeyRecorder.InvalidKeyAttempted += (_, msg) =>
+        {
+            _hotkeyHintLabel.ForeColor = Color.FromArgb(185, 28, 28);
+            _hotkeyHintLabel.Text = msg;
+        };
+        resetHotkeyBtn.Click += (_, _) =>
+        {
+            _hotkeyRecorder.Binding = HotkeyBinding.Default;
+            _hotkeyHintLabel.ForeColor = Color.FromArgb(21, 128, 61);
+            _hotkeyHintLabel.Text = Strings.HotkeyRecordedReady(HotkeyBinding.Default.ToString());
+        };
+
+        hotkeyPanel.Controls.Add(_hotkeyRecorder);
+        hotkeyPanel.Controls.Add(resetHotkeyBtn);
+        root.Controls.Add(hotkeyPanel, 1, row++);
+
+        root.Controls.Add(new Label { AutoSize = true, Width = 0, Height = 0 }, 0, row);
+        root.Controls.Add(_hotkeyHintLabel, 1, row++);
 
         // 7. Checkboxes (Thinking + ShowToast)
         var optionsPanel = new FlowLayoutPanel
@@ -358,7 +409,7 @@ public sealed class SettingsForm : Form
         draft.ApiKey = _apiKeyBox.Text.Trim();
         draft.Model = _modelBox.Text.Trim();
         draft.EnableThinking = _thinkingCheck.Checked;
-        draft.Hotkey = _hotkeyBox.Text.Trim();
+        draft.Hotkey = _hotkeyRecorder.Binding.ToString();
         draft.ShowToast = _showToastCheck.Checked;
         return draft;
     }
@@ -408,21 +459,7 @@ public sealed class SettingsForm : Form
 
     private void OnSaveClicked(object? sender, EventArgs e)
     {
-        var hotkeyInput = _hotkeyBox.Text.Trim();
-        if (!HotkeyBinding.TryParse(hotkeyInput, out var parsedHotkey))
-        {
-            MessageBox.Show(
-                this,
-                Strings.InvalidHotkeyMessage(hotkeyInput),
-                Strings.AppTitle,
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Warning);
-            _hotkeyBox.Focus();
-            return;
-        }
-
         var draft = BuildDraftConfig();
-        draft.Hotkey = parsedHotkey.ToString();
         draft.Normalize();
         draft.TrySave(_configPath);
 

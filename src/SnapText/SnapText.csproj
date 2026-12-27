@@ -10,7 +10,7 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <AssemblyName>SnapText</AssemblyName>
     <RootNamespace>SnapText</RootNamespace>
-    <Version Condition="'$(Version)' == ''">0.2.0</Version>
+    <Version Condition="'$(Version)' == ''">0.2.1</Version>
     <Product>SnapText</Product>
     <Company>yathdit</Company>
     <Copyright>Copyright (c) 2026 yathdit</Copyright>

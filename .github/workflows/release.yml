@@ -65,23 +65,52 @@ jobs:
           $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 18923)
           $listener.Start()
           try {
-            $serverJob = [System.Threading.Tasks.Task]::Run([Action]{
-              using ($client = $listener.AcceptTcpClient())
-              using ($stream = $client.GetStream()) {
-                $buf = New-Object byte[] 65536
-                $null = $stream.Read($buf, 0, $buf.Length)
-                $body = '{"choices":[{"message":{"content":"SnapText-v2-OK"}}]}'
-                $bodyBytes = [System.Text.Encoding]::UTF8.GetBytes($body)
-                $header = "HTTP/1.1 200 OK`r`nContent-Type: application/json; charset=utf-8`r`nContent-Length: $($bodyBytes.Length)`r`nConnection: close`r`n`r`n"
-                $headerBytes = [System.Text.Encoding]::ASCII.GetBytes($header)
-                $stream.Write($headerBytes, 0, $headerBytes.Length)
-                $stream.Write($bodyBytes, 0, $bodyBytes.Length)
-                $stream.Flush()
-              }
-            })
+            $acceptTask = $listener.AcceptTcpClientAsync()
+            $proc = Start-Process -FilePath "$PWD\publish_out\SnapText.exe" -ArgumentList "--ocr `"$PWD\smoke.png`" --out `"$PWD\smoke.txt`" --api-base `"http://127.0.0.1:18923/v1`" --api-key `"smoke-key`"" -PassThru
 
-            $proc = Start-Process -FilePath "$PWD\publish_out\SnapText.exe" -ArgumentList "--ocr `"$PWD\smoke.png`" --out `"$PWD\smoke.txt`" --api-base `"http://127.0.0.1:18923/v1`" --api-key `"smoke-key`"" -Wait -PassThru
-            $serverJob.Wait(5000) | Out-Null
+            if (-not $acceptTask.Wait(15000)) {
+              throw "Timed out waiting for SnapText.exe HTTP request"
+            }
+            $client = $acceptTask.GetAwaiter().GetResult()
+            try {
+              $stream = $client.GetStream()
+              $ms = New-Object System.IO.MemoryStream
+              $buf = New-Object byte[] 16384
+              $headerEnd = -1
+              $expectedTotal = -1
+              while ($true) {
+                $n = $stream.Read($buf, 0, $buf.Length)
+                if ($n -le 0) { break }
+                $ms.Write($buf, 0, $n)
+                if ($headerEnd -lt 0) {
+                  $textSoFar = [System.Text.Encoding]::ASCII.GetString($ms.GetBuffer(), 0, [int]$ms.Length)
+                  $idx = $textSoFar.IndexOf("`r`n`r`n")
+                  if ($idx -ge 0) {
+                    $headerEnd = $idx + 4
+                    if ($textSoFar -match '(?im)^Content-Length:\s*(\d+)') {
+                      $expectedTotal = $headerEnd + [int]$Matches[1]
+                    } else {
+                      $expectedTotal = $headerEnd
+                    }
+                  }
+                }
+                if ($expectedTotal -ge 0 -and $ms.Length -ge $expectedTotal) { break }
+              }
+              $ms.Dispose()
+
+              $body = '{"choices":[{"message":{"content":"SnapText-v2-OK"}}]}'
+              $bodyBytes = [System.Text.Encoding]::UTF8.GetBytes($body)
+              $header = "HTTP/1.1 200 OK`r`nContent-Type: application/json; charset=utf-8`r`nContent-Length: $($bodyBytes.Length)`r`nConnection: close`r`n`r`n"
+              $headerBytes = [System.Text.Encoding]::ASCII.GetBytes($header)
+              $stream.Write($headerBytes, 0, $headerBytes.Length)
+              $stream.Write($bodyBytes, 0, $bodyBytes.Length)
+              $stream.Flush()
+            }
+            finally {
+              $client.Dispose()
+            }
+
+            $proc.WaitForExit(15000) | Out-Null
           }
           finally {
             $listener.Stop()

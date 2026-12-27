@@ -19,6 +19,11 @@ public static class Strings
             ? $"截图识字 ({hotkey})"
             : $"Capture Text ({hotkey})";
 
+    public static string MenuChangeHotkey(string hotkey) =>
+        IsChinese
+            ? $"修改快捷键 ({hotkey})..."
+            : $"Change Hotkey ({hotkey})...";
+
     public static string MenuVlmSettings =>
         IsChinese ? "VLM 识别设置..." : "VLM Settings...";
 
@@ -48,6 +53,12 @@ public static class Strings
     public static string ToastCopiedTitle =>
         IsChinese ? "已复制到剪贴板" : "Copied to clipboard";
 
+    public static string ToastHotkeyUpdatedTitle =>
+        IsChinese ? "快捷键已更新" : "Hotkey updated";
+
+    public static string ToastHotkeyUpdatedBody(string hotkey) =>
+        IsChinese ? $"当前截图快捷键：{hotkey}" : $"Current capture shortcut: {hotkey}";
+
     public static string ToastNoTextTitle =>
         IsChinese ? "未识别到文字" : "No text recognized";
 
@@ -65,8 +76,8 @@ public static class Strings
 
     public static string HotkeyConflictMessage(string hotkey, string configPath) =>
         IsChinese
-            ? $"无法注册全局快捷键 {hotkey}（可能已被其他程序占用）。\n可在托盘菜单“VLM 识别设置...”中修改快捷键：\n{configPath}"
-            : $"Could not register global hotkey {hotkey} (already in use by another app).\nUse 'VLM Settings...' in the tray menu to change Hotkey:\n{configPath}";
+            ? $"无法注册全局快捷键 {hotkey}（可能已被其他程序占用）。\n可右键托盘图标点击“修改快捷键...”更换其他组合键。\n配置文件：{configPath}"
+            : $"Could not register global hotkey {hotkey} (already in use by another app).\nRight-click the tray icon and choose 'Change Hotkey...' to pick another shortcut.";
 
     public static string AlreadyRunningMessage =>
         IsChinese ? "SnapText 已在系统托盘中运行。" : "SnapText is already running in the system tray.";
@@ -121,6 +132,48 @@ public static class Strings
         IsChinese
             ? $"网络连接失败：{detail}"
             : $"Network request failed: {detail}";
+
+    // Hotkey recorder & quick dialog
+    public static string HotkeyDialogTitle =>
+        IsChinese ? "SnapText - 修改截图快捷键" : "SnapText - Change Capture Hotkey";
+
+    public static string HotkeyDialogPrompt =>
+        IsChinese
+            ? "请直接按下您想使用的新键盘组合键（按回车键即可保存）："
+            : "Press your desired key combination directly on the keyboard (press Enter to save):";
+
+    public static string HotkeyRecorderFocusedText(string current) =>
+        IsChinese
+            ? $"{current}  （请直接按下新快捷键...）"
+            : $"{current}  (Press new shortcut...)";
+
+    public static string HotkeyRecorderGuide =>
+        IsChinese
+            ? "支持 Ctrl / Alt / Shift / Win 组合键，或单按 F1~F12 / PrintScreen。"
+            : "Supports Ctrl / Alt / Shift / Win combinations, or F1–F12 / PrintScreen.";
+
+    public static string HotkeyRecorderInlineHint =>
+        IsChinese
+            ? "点击上方输入框后直接按键盘组合键即可录制，无需手动打字。"
+            : "Click the box above and press the key combination directly.";
+
+    public static string HotkeyRecordedReady(string hotkey) =>
+        IsChinese
+            ? $"已录制：{hotkey}（按回车或点击“保存”生效）"
+            : $"Recorded: {hotkey} (press Enter or click Save to apply)";
+
+    public static string HotkeyNeedModifierHint =>
+        IsChinese
+            ? "普通字母/数字请搭配 Ctrl、Alt、Shift 或 Win 一起按下（或单按 F1~F12 / PrintScreen）。"
+            : "Combine regular keys with Ctrl, Alt, Shift, or Win (or press F1–F12 / PrintScreen).";
+
+    public static string HotkeyUnsupportedKeyHint =>
+        IsChinese
+            ? "暂不支持该特殊按键，请尝试其他组合键。"
+            : "This special key is not supported; please try another combination.";
+
+    public static string BtnResetDefaultHotkey =>
+        IsChinese ? "恢复默认" : "Reset Default";
 
     // Settings dialog
     public static string SettingsTitle =>
@@ -186,9 +239,4 @@ public static class Strings
         IsChinese
             ? $"测试失败：{message}"
             : $"Test failed: {message}";
-
-    public static string InvalidHotkeyMessage(string input) =>
-        IsChinese
-            ? $"快捷键“{input}”格式无效。示例：Ctrl+Alt+Q、Ctrl+Shift+T、F9、PrintScreen。"
-            : $"Invalid hotkey '{input}'. Examples: Ctrl+Alt+Q, Ctrl+Shift+T, F9, PrintScreen.";
 }

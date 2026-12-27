@@ -219,6 +219,13 @@ public sealed class OcrIntegrationTests
         Assert.Contains("deepseek-flash", ex.Message, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public void DefaultSystemPrompt_EnforcesStrictRegexAndSymbolFidelity()
+    {
+        Assert.Contains("STRICT SYMBOL & REGEX FIDELITY", OcrService.DefaultSystemPrompt, StringComparison.Ordinal);
+        Assert.Contains("NEVER rewrite, merge, simplify", OcrService.DefaultSystemPrompt, StringComparison.Ordinal);
+    }
+
     private sealed class StubHttpMessageHandler(
         Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> responder) : HttpMessageHandler
     {
